@@ -15,10 +15,16 @@ This is the function you need to implement. Quick reference:
 
 double row_dot(int i, int j, int nx, int ny, std::vector<double> &normalized) {
     __m512d acc = _mm512_setzero_pd();
+
+    const double *pi = normalized.data() + i * nx;
+    const double *pj = normalized.data() + j * nx;
+
+    const int prefetch_distance = 128;
+
     int k = 0;
     for (; k + 7 < nx; k += 8) {
-        __m512d di = _mm512_loadu_pd(normalized.data() + i * nx + k);
-        __m512d dj = _mm512_loadu_pd(normalized.data() + j * nx + k);
+        __m512d di = _mm512_loadu_pd(pi + k);
+        __m512d dj = _mm512_loadu_pd(pj + k);
         acc = _mm512_fmadd_pd(di, dj, acc);
     }
     double res = 0.0f;
@@ -86,13 +92,14 @@ void correlate(int ny, int nx, const float *data, float *result) {
         }
     }
 
-    const int block_size = 6;
+    const int block_size = 4;
 
-#pragma omp parallel for
+#pragma omp parallel for schedule(dynamic, 1)
     for (int ii = 0; ii < ny; ii += block_size) {
-        int i_end = std::min(ii + block_size, ny);
         for (int jj = 0; jj < ny; jj += block_size) {
+            int i_end = std::min(ii + block_size, ny);
             int j_end = std::min(jj + block_size, ny);
+
             for (int i = ii; i < i_end; i++) {
                 for (int j = jj; j <= i && j < j_end; j++) {
                     result[i + j * ny] = row_dot(i, j, nx, ny, normalized);
