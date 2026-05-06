@@ -1,6 +1,7 @@
 #include <immintrin.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -24,8 +25,8 @@ double row_dot(int i, int j, int nx, int ny, std::vector<double> &normalized) {
 
     int k = 0;
     for (; k + 7 < nx; k += 8) {
-        __m512d di = _mm512_loadu_pd(pi + k);
-        __m512d dj = _mm512_loadu_pd(pj + k);
+        __m512d di = _mm512_load_pd(pi + k);
+        __m512d dj = _mm512_load_pd(pj + k);
         acc = _mm512_fmadd_pd(di, dj, acc);
     }
     double res = 0.0f;
@@ -33,7 +34,7 @@ double row_dot(int i, int j, int nx, int ny, std::vector<double> &normalized) {
         res += normalized[i * nx + k] * normalized[j * nx + k];
     }
     alignas(64) double array_acc[8];
-    _mm512_storeu_pd(array_acc, acc);
+    _mm512_store_pd(array_acc, acc);
     for (int l = 0; l < 8; l++) {
         res += array_acc[l];
     }
@@ -42,7 +43,9 @@ double row_dot(int i, int j, int nx, int ny, std::vector<double> &normalized) {
 }
 
 void correlate(int ny, int nx, const float *data, float *result) {
-    std::vector<double> normalized(ny * nx);
+    int row_stride = ((nx * sizeof(double) + 63) / 64) * (64 / sizeof(double));
+    size_t bytes = (size_t)ny * row_stride * sizeof(double);
+    double *normalized = static_cast<double *>(std::aligned_alloc(64, bytes));
 #pragma omp parallel for
     for (int y = 0; y < ny; y++) {
         __m512d sum = _mm512_setzero_pd();
@@ -64,8 +67,8 @@ void correlate(int ny, int nx, const float *data, float *result) {
         }
         alignas(64) double sum_arr[8];
         alignas(64) double square_sum_arr[8];
-        _mm512_storeu_pd(sum_arr, sum);
-        _mm512_storeu_pd(square_sum_arr, square_sum);
+        _mm512_store_pd(sum_arr, sum);
+        _mm512_store_pd(square_sum_arr, square_sum);
         for (int k = 0; k < 8; k++) {
             final_sum += sum_arr[k];
             final_square_sum += square_sum_arr[k];
@@ -85,11 +88,15 @@ void correlate(int ny, int nx, const float *data, float *result) {
             __m256 d = _mm256_loadu_ps(data + y * nx + x);
             __m512d dd = _mm512_cvtps_pd(d);
             __m512d n = _mm512_fmadd_pd(dd, scale_v, bias_v);
-            _mm512_storeu_pd(normalized.data() + y * nx + x, n);
+            _mm512_store_pd(normalized + y * row_stride + x, n);
         }
         for (; x < nx; x++) {
             double d = data[y * nx + x];
-            normalized[y * nx + x] = d * scale + bias;
+            normalized[y * row_stride + x] = d * scale + bias;
+        }
+
+        for (; x < row_stride; x++) {
+            normalized[y * row_stride + x] = 0;
         }
     }
 
@@ -189,44 +196,44 @@ void correlate(int ny, int nx, const float *data, float *result) {
                 __m512d dj3 = _mm512_setzero_pd();
 
                 if (row0) {
-                    di0 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(ii + 0) * nx + k
+                    di0 = _mm512_load_pd(
+                        normalized + (size_t)(ii + 0) * row_stride + k
                     );
                 }
                 if (row1) {
-                    di1 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(ii + 1) * nx + k
+                    di1 = _mm512_load_pd(
+                        normalized + (size_t)(ii + 1) * row_stride + k
                     );
                 }
                 if (row2) {
-                    di2 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(ii + 2) * nx + k
+                    di2 = _mm512_load_pd(
+                        normalized + (size_t)(ii + 2) * row_stride + k
                     );
                 }
                 if (row3) {
-                    di3 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(ii + 3) * nx + k
+                    di3 = _mm512_load_pd(
+                        normalized + (size_t)(ii + 3) * row_stride + k
                     );
                 }
 
                 if (col0) {
-                    dj0 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(jj + 0) * nx + k
+                    dj0 = _mm512_load_pd(
+                        normalized + (size_t)(jj + 0) * row_stride + k
                     );
                 }
                 if (col1) {
-                    dj1 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(jj + 1) * nx + k
+                    dj1 = _mm512_load_pd(
+                        normalized + (size_t)(jj + 1) * row_stride + k
                     );
                 }
                 if (col2) {
-                    dj2 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(jj + 2) * nx + k
+                    dj2 = _mm512_load_pd(
+                        normalized + (size_t)(jj + 2) * row_stride + k
                     );
                 }
                 if (col3) {
-                    dj3 = _mm512_loadu_pd(
-                        normalized.data() + (size_t)(jj + 3) * nx + k
+                    dj3 = _mm512_load_pd(
+                        normalized + (size_t)(jj + 3) * row_stride + k
                     );
                 }
 
@@ -274,54 +281,70 @@ void correlate(int ny, int nx, const float *data, float *result) {
 
             for (; k < nx; ++k) {
                 if (row0) {
-                    double vi0 = normalized[(size_t)(ii + 0) * nx + k];
+                    double vi0 = normalized[(size_t)(ii + 0) * row_stride + k];
                     if (n00)
-                        s00 += vi0 * normalized[(size_t)(jj + 0) * nx + k];
+                        s00 +=
+                            vi0 * normalized[(size_t)(jj + 0) * row_stride + k];
                     if (n01)
-                        s01 += vi0 * normalized[(size_t)(jj + 1) * nx + k];
+                        s01 +=
+                            vi0 * normalized[(size_t)(jj + 1) * row_stride + k];
                     if (n02)
-                        s02 += vi0 * normalized[(size_t)(jj + 2) * nx + k];
+                        s02 +=
+                            vi0 * normalized[(size_t)(jj + 2) * row_stride + k];
                     if (n03)
-                        s03 += vi0 * normalized[(size_t)(jj + 3) * nx + k];
+                        s03 +=
+                            vi0 * normalized[(size_t)(jj + 3) * row_stride + k];
                 }
                 if (row1) {
-                    double vi1 = normalized[(size_t)(ii + 1) * nx + k];
+                    double vi1 = normalized[(size_t)(ii + 1) * row_stride + k];
                     if (n10)
-                        s10 += vi1 * normalized[(size_t)(jj + 0) * nx + k];
+                        s10 +=
+                            vi1 * normalized[(size_t)(jj + 0) * row_stride + k];
                     if (n11)
-                        s11 += vi1 * normalized[(size_t)(jj + 1) * nx + k];
+                        s11 +=
+                            vi1 * normalized[(size_t)(jj + 1) * row_stride + k];
                     if (n12)
-                        s12 += vi1 * normalized[(size_t)(jj + 2) * nx + k];
+                        s12 +=
+                            vi1 * normalized[(size_t)(jj + 2) * row_stride + k];
                     if (n13)
-                        s13 += vi1 * normalized[(size_t)(jj + 3) * nx + k];
+                        s13 +=
+                            vi1 * normalized[(size_t)(jj + 3) * row_stride + k];
                 }
                 if (row2) {
-                    double vi2 = normalized[(size_t)(ii + 2) * nx + k];
+                    double vi2 = normalized[(size_t)(ii + 2) * row_stride + k];
                     if (n20)
-                        s20 += vi2 * normalized[(size_t)(jj + 0) * nx + k];
+                        s20 +=
+                            vi2 * normalized[(size_t)(jj + 0) * row_stride + k];
                     if (n21)
-                        s21 += vi2 * normalized[(size_t)(jj + 1) * nx + k];
+                        s21 +=
+                            vi2 * normalized[(size_t)(jj + 1) * row_stride + k];
                     if (n22)
-                        s22 += vi2 * normalized[(size_t)(jj + 2) * nx + k];
+                        s22 +=
+                            vi2 * normalized[(size_t)(jj + 2) * row_stride + k];
                     if (n23)
-                        s23 += vi2 * normalized[(size_t)(jj + 3) * nx + k];
+                        s23 +=
+                            vi2 * normalized[(size_t)(jj + 3) * row_stride + k];
                 }
                 if (row3) {
-                    double vi3 = normalized[(size_t)(ii + 3) * nx + k];
+                    double vi3 = normalized[(size_t)(ii + 3) * row_stride + k];
                     if (n30)
-                        s30 += vi3 * normalized[(size_t)(jj + 0) * nx + k];
+                        s30 +=
+                            vi3 * normalized[(size_t)(jj + 0) * row_stride + k];
                     if (n31)
-                        s31 += vi3 * normalized[(size_t)(jj + 1) * nx + k];
+                        s31 +=
+                            vi3 * normalized[(size_t)(jj + 1) * row_stride + k];
                     if (n32)
-                        s32 += vi3 * normalized[(size_t)(jj + 2) * nx + k];
+                        s32 +=
+                            vi3 * normalized[(size_t)(jj + 2) * row_stride + k];
                     if (n33)
-                        s33 += vi3 * normalized[(size_t)(jj + 3) * nx + k];
+                        s33 +=
+                            vi3 * normalized[(size_t)(jj + 3) * row_stride + k];
                 }
             }
 
             alignas(64) double lanes[8];
             auto reduce8 = [&](const __m512d &v) -> double {
-                _mm512_storeu_pd(lanes, v);
+                _mm512_store_pd(lanes, v);
                 double s = 0.0;
                 for (int l = 0; l < 8; ++l)
                     s += lanes[l];
@@ -381,4 +404,5 @@ void correlate(int ny, int nx, const float *data, float *result) {
                     (float)((n33 ? reduce8(acc33) : 0.0) + s33);
         }
     }
+    std::free(normalized);
 }
