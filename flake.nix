@@ -51,6 +51,7 @@
             pkgs.patchelf
             pkgs.mold
             pkgs.lld
+            pkgs.perf
           ];
           NIX_ENFORCE_NO_NATIVE = "";
         };
