@@ -1,8 +1,3 @@
-Grader for is4, version 2026.05.08T15.03.52.000000000
-Compiling to assembly
-Compiling...
-Compiled
-Output for assembly:
 	.file	"is.cc"
 # GNU C++20 (GCC) version 15.2.0 (x86_64-unknown-linux-gnu)
 #	compiled by GNU C version 15.2.0, GMP version 6.3.0, MPFR version 4.2.2, MPC version 1.3.1, isl version isl-0.20-GMP
