@@ -39,9 +39,16 @@ void prefix_sums(int ny, int nx, int stride, const float *data, double *sum) {
     for (int c = 0; c < 3; c++) {
         for (int y = 0; y < ny; y++) {
             double row_sum = 0.0;
+            double row_c = 0.0;
+
             for (int x = 0; x < nx; x++) {
                 const double v = data[input_index(c, x, y, nx)];
-                row_sum += v;
+
+                double y_val = v - row_c;
+                double t = row_sum + y_val;
+                row_c = (t - row_sum) - y_val;
+                row_sum = t;
+
                 double above = sum[index(c, x + 1, y, stride)];
                 sum[index(c, x + 1, y + 1, stride)] = above + row_sum;
             }
@@ -70,10 +77,31 @@ static inline void kernel(
     const __m512d n_inner_v = _mm512_set1_pd(1.0 / (double)n_inner);
     const __m512d n_outer_v = _mm512_set1_pd(1.0 / (double)n_outer);
 
+    const double coeff1 =
+        (n_outer == 0) ? 0.0 : (-1.0 / (double)n_inner - 1.0 / (double)n_outer);
+
+    double coeff2[3];
+    for (int c = 0; c < 3; c++) {
+        coeff2[c] = n_outer != 0 ? 2 * sum_total[c] / (double)n_outer : 0.0;
+    }
+    double coeff3 = 0.0;
+    if (n_outer != 0) {
+        for (int c = 0; c < 3; c++) {
+            coeff3 -= sum_total[c] * sum_total[c] / (double)n_outer;
+        }
+    }
+
+    const __m512d coeff1_v = _mm512_set1_pd(coeff1);
+    const __m512d coeff2_v[3] = {
+        _mm512_set1_pd(coeff2[0]),
+        _mm512_set1_pd(coeff2[1]),
+        _mm512_set1_pd(coeff2[2])
+    };
+    const __m512d coeff3_v = _mm512_set1_pd(coeff3);
+
     for (int x0 = x_begin; x0 + hx <= x_end; x0 += 8) {
         int x1 = x0 + hx;
-        __m512d error_inner = _mm512_setzero_pd();
-        __m512d error_outer = _mm512_setzero_pd();
+        __m512d error = coeff3_v;
         for (int c = 0; c < 3; c++) {
             const __m512d br = _mm512_loadu_pd(sum + index(c, x1, y1, stride));
             const __m512d tr = _mm512_loadu_pd(sum + index(c, x1, y0, stride));
@@ -83,18 +111,9 @@ static inline void kernel(
             const __m512d right = _mm512_sub_pd(br, tr);
 
             __m512d inner = _mm512_sub_pd(right, left);
-            error_inner = _mm512_fnmadd_pd(inner, inner, error_inner);
-
-            if (n_outer != 0) {
-                __m512d outer =
-                    _mm512_sub_pd(_mm512_set1_pd(sum_total[c]), inner);
-                error_outer = _mm512_fnmadd_pd(outer, outer, error_outer);
-            }
-        }
-
-        __m512d error = _mm512_mul_pd(error_inner, n_inner_v);
-        if (n_outer != 0) {
-            error = _mm512_fmadd_pd(error_outer, n_outer_v, error);
+            __m512d channel_error =
+                _mm512_add_pd(coeff2_v[c], _mm512_mul_pd(coeff1_v, inner));
+            error = _mm512_fmadd_pd(channel_error, inner, error);
         }
 
         __mmask8 better = _mm512_cmp_pd_mask(error, min_err, _CMP_LT_OQ)
